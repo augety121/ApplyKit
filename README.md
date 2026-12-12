@@ -5,11 +5,11 @@
   <p>Windows 10 / 11 x64 · 本地处理 · 保留原件 · 免安装</p>
 </div>
 
-![ApplyKit 2.2 桌面工作台](docs/ui-v22-desktop.png)
+![ApplyKit 2.4 仿扫描预览](docs/ui-v240-scan.jpg)
 
 ## 下载与使用
 
-从 [Releases](https://github.com/augety121/ApplyKit/releases) 下载 `ApplyKit_Windows_x64_v2.3.0.zip`，完整解压后双击 `ApplyKit.exe`。
+从 [Releases](https://github.com/augety121/ApplyKit/releases) 下载 `ApplyKit_Windows_x64_v2.4.0.zip`，完整解压后双击 `ApplyKit.exe`。
 
 1. 选择工具，添加文件、文件夹，或直接拖入材料。
 2. 点击文件查看预览；需要时编辑裁剪、旋转或翻转。
@@ -19,6 +19,15 @@
 首次打开可点击 **“载入示例，体验完整流程”**。示例是软件内置的合成测试材料，不含个人数据。
 
 运行需要 Microsoft Edge 或 Google Chrome 承载独立应用窗口；PDF 使用 Windows PowerShell 5.1 和系统 `Windows.Data.Pdf`。成品不需要安装 Go、Python 或 Node.js。
+
+## 2.4.0 导出仿扫描 PDF
+
+1. 在「PDF 压缩与仿扫描」添加文件。也可以在「图片合并 PDF」中添加多张图片并排好顺序。
+2. 在「导出设置」选择「仿扫描效果」。**自然扫描**接近白纸，带轻微倾斜和柔和墨色。**旧纸扫描（做旧）**使用暖色纸底，增加细颗粒和边缘阴影。
+3. 在预览区切换「原图」和「扫描效果」，可以翻页、放大。设置整份 PDF 的大小上限。处理现有 PDF 时，阅读提示并勾选「我已了解，继续重建」。
+4. 点击「导出仿扫描 PDF」。请打开成品检查小字，缩略预览只展示纸张效果。
+
+仿扫描默认关闭，切换工具时恢复关闭。开启后每份 PDF 保留页序和空白页，另存为图像型副本，可能比文字原件大。副本不保留可搜索文字、表单、链接和数字签名。需要验签时请使用原件。
 
 ## 2.3.0 多页 / 多图合成一张
 
@@ -51,8 +60,8 @@
 | --- | --- |
 | PDF 转图片 | JPG / JPEG / PNG / 静态 GIF；150 / 200 / 300 DPI；页码范围；自动、统一或手动裁剪 |
 | 图片压缩与编辑 | 压缩、自由及固定比例裁剪、旋转、翻转、去白边、最长边、格式转换 |
-| 图片合并 PDF | 按队列顺序合并；A4 或贴合图片；限制整份文件大小 |
-| 扫描 PDF 压缩 | 逐页图像重建；保持页数；压缩结果不增大 |
+| 图片合并 PDF | 按队列顺序合并，可选 A4 或贴合图片，支持仿扫描和整份限大小 |
+| PDF 压缩与仿扫描 | 保持页数和页面尺寸，普通压缩不增大，另可导出自然扫描或旧纸扫描副本 |
 
 大小可以输入 **1 KB～100 MB**，包括 `200 KB`、`500 KB`、`0.8 MB`、`1.5 MB`。1 KB = 1,000 bytes，1 MB = 1,000,000 bytes，输出必须严格小于上限。编码通常以 95% 为安全目标；无法满足清晰度底线和大小要求时明确报错。
 
@@ -69,7 +78,7 @@ powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy RemoteSigned -File ./too
 ./tools/package.ps1
 ```
 
-输出 `dist/ApplyKit.exe` 与 `dist/ApplyKit_Windows_x64_v2.3.0.zip`。默认不生成校验和清单。`build.ps1` 会执行 Go 测试和 `go vet`；前端修改后还应执行：
+输出 `dist/ApplyKit.exe` 与 `dist/ApplyKit_Windows_x64_v2.4.0.zip`。默认不生成校验和清单。`build.ps1` 会执行 Go 测试和 `go vet`；前端修改后还应执行：
 
 ```powershell
 node --check web/app.js
@@ -77,7 +86,7 @@ node --check web/ui.js
 node --check web/editor.js
 ```
 
-GitHub Actions 在 Linux / Windows 上检查核心代码，并在 Windows 上执行真实 PDF 和图片验收。版本标签 `v2.3.0` 触发构建与 Release 发布。普通用户可运行软件包中的 `运行自检.cmd`；不需要开发环境。
+GitHub Actions 在 Linux / Windows 上检查核心代码，并在 Windows 上执行真实 PDF 和图片验收。版本标签 `v2.4.0` 触发构建与 Release 发布。普通用户可运行软件包中的 `运行自检.cmd`；不需要开发环境。
 
 实际验证记录和边界见 [验收说明](docs/ACCEPTANCE.md)，开发结构见 [架构说明](docs/ARCHITECTURE.md)。
 
@@ -85,7 +94,7 @@ GitHub Actions 在 Linux / Windows 上检查核心代码，并在 Windows 上执
 
 材料只在 `127.0.0.1` 上与本地引擎交换，不上传互联网。每次启动使用随机端口与会话认证；正常关闭清理本次工作缓存，输出文件由用户保留。
 
-扫描 PDF 压缩与图片合并生成图像型 PDF，**不保留可搜索文本、表单、链接或数字签名**。不支持 OCR、扫描纠偏、动态 GIF。自动裁剪预览是参考；统一裁剪的最终范围由所选页内容并集决定。导出前后请检查小字、姓名、编号和印章。
+PDF 重建与图片合并生成图像型 PDF，**不保留可搜索文本、表单、链接或数字签名**。不支持 OCR、扫描纠偏、动态 GIF。自动裁剪预览是参考；统一裁剪的最终范围由所选页内容并集决定。导出前后请检查小字、姓名、编号和印章。
 
 单个输入最多 250 MB，图片最多 1.6 亿像素（另有解码内存限制）；超过 3200 万像素的扫描图会等比缩小处理副本，预览长边最多 1600 像素，原件不变，每批最多 200 个文件，单 PDF 最多 200 页。Windows 应用窗口使用系统浏览器内核，软件包没有内置 WebView2。
 

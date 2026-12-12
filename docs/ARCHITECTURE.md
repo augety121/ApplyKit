@@ -1,4 +1,4 @@
-# ApplyKit 2.2 Architecture
+# ApplyKit 2.4 Architecture
 
 ## Goals
 
@@ -62,6 +62,12 @@ Images are fitted into per-page budgets, JPEG encoded, and assembled into a simp
 ### Scanned PDF compression
 
 All pages are rendered and rebuilt as image-only PDF pages. This is deliberately named a scanned-PDF rebuild: text layers, form fields, hyperlinks and digital signatures are not preserved.
+
+### Simulated paper
+
+Only PDF output modes accept a non-empty `scanStyle`. The UI resets the selection on tool change. `scanSheet` applies a repeatable page-specific tilt, ink response, grain and edge shading before JPEG fitting. A4 image exports include the margins in the effect. Existing PDFs retain their physical page sizes and order. Previews use cached thumbnails and never replace those thumbnails.
+
+Ordinary PDF compression must shrink its input or report an already compliant unchanged file. A styled conversion may grow up to the exclusive whole-file limit. If it cannot fit, processing fails without returning an unstyled original.
 
 ## Byte limits
 

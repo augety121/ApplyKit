@@ -205,3 +205,7 @@ dialog { background:var(--surface); border-color:var(--line); color:var(--ink); 
 #joinDetails { margin-top:10px; }
 [data-join="true"] .file-actions { display:grid; grid-template-columns:repeat(2,27px); gap:2px; justify-content:end; }
 [data-join="true"] .file-actions .file-order { display:contents; }
+
+#scanHint { margin:7px 15px 0; font-size:11px; line-height:1.55; color:var(--sidebar-text); }
+#scanField select { width:100%; min-width:0; }
+#enlargeScan { margin-top:6px; }

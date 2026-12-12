@@ -21,8 +21,9 @@ import (
 )
 
 type Job struct {
-	JoinImage     bool   `json:"joinImage"`
-	JoinDirection string `json:"joinDirection"`
+	ScanStyle     ScanStyle `json:"scanStyle,omitempty"`
+	JoinImage     bool      `json:"joinImage"`
+	JoinDirection string    `json:"joinDirection"`
 	collectPage   func(*image.RGBA) error
 	Crop          CropOptions          `json:"crop"`
 	RenderMaxLong int                  `json:"-"`
@@ -419,7 +420,24 @@ func processImagesPDF(ctx context.Context, job Job, out string, r *Reporter) err
 		if src.Animated {
 			return fmt.Errorf("%s 是动态 GIF；不会静默丢弃后续帧", filepath.Base(p))
 		}
-		f, e := fitImage(ctx, src.Image, options(job, per, "jpg"))
+		sheet := src.Image
+		var pw, ph float64
+		if job.ScanStyle != "" {
+			w, h := sheet.Bounds().Dx(), sheet.Bounds().Dy()
+			if job.Paper == "fit" {
+				pw, ph = float64(w)*72/200, float64(h)*72/200
+			} else {
+				pw, ph = 595.276, 841.890
+				if w > h {
+					pw, ph = ph, pw
+				}
+			}
+			sheet, e = scanSheet(ctx, sheet, job.ScanStyle, i+1, job.Paper != "fit")
+			if e != nil {
+				return e
+			}
+		}
+		f, e := fitImage(ctx, sheet, options(job, per, "jpg"))
 		if e != nil {
 			return fmt.Errorf("第 %d 张：%w", i+1, e)
 		}
@@ -429,7 +447,7 @@ func processImagesPDF(ctx context.Context, job Job, out string, r *Reporter) err
 		if f.TargetPriority {
 			fallbackPages++
 		}
-		pages = append(pages, PDFImage{JPEG: f.Data, Width: f.Width, Height: f.Height})
+		pages = append(pages, PDFImage{JPEG: f.Data, Width: f.Width, Height: f.Height, PageWidth: pw, PageHeight: ph})
 	}
 	data, e := makePDF(pages, job.Paper)
 	if e != nil {
@@ -441,11 +459,18 @@ func processImagesPDF(ctx context.Context, job Job, out string, r *Reporter) err
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	p, e := saveUnique(out, "投递材料_合并.pdf", data)
+	name := "投递材料_合并"
+	if job.ScanStyle != "" {
+		name += "_" + job.ScanStyle.label()
+	}
+	p, e := saveUnique(out, name+".pdf", data)
 	if e != nil {
 		return e
 	}
 	message := fmt.Sprintf("共 %d 页；按队列顺序合并；图像型 PDF（无可搜索文本层）", len(pages))
+	if job.ScanStyle != "" {
+		message += "；仿扫描效果：" + job.ScanStyle.label()
+	}
 	if scaled > 0 {
 		message += fmt.Sprintf("；%d 张已缩小像素尺寸", scaled)
 	}
@@ -700,7 +725,12 @@ func processPDFCompressWithRenderer(ctx context.Context, job Job, input, out, as
 		return e
 	}
 	before := st.Size()
-	cap := min(budget(job), before-1)
+	// Rasterizing a tiny text PDF may require more bytes than its original.
+	// Style is an explicit conversion, while plain compression must shrink.
+	cap := budget(job)
+	if job.ScanStyle == "" {
+		cap = min(cap, before-1)
+	}
 	var pages []PDFImage
 	var per int64
 	fallbackPages := 0
@@ -722,7 +752,14 @@ func processPDFCompressWithRenderer(ctx context.Context, job Job, input, out, as
 			if e != nil {
 				return e
 			}
-			f, e := fitImage(ctx, src.Image, options(job, per, "jpg"))
+			sheet := src.Image
+			if job.ScanStyle != "" {
+				sheet, e = scanSheet(ctx, sheet, job.ScanStyle, ev.Page, false)
+				if e != nil {
+					return e
+				}
+			}
+			f, e := fitImage(ctx, sheet, options(job, per, "jpg"))
 			if e != nil {
 				return e
 			}
@@ -737,6 +774,9 @@ func processPDFCompressWithRenderer(ctx context.Context, job Job, input, out, as
 	if e != nil {
 		// Only a size-floor failure may fall back to a byte-identical original.
 		// Corruption, password failures and cancellation are reported, not hidden.
+		if errors.Is(e, errCannotFit) && job.ScanStyle != "" {
+			return fmt.Errorf("无法在当前上限内为全部页面添加仿扫描效果，请提高整份 PDF 的大小上限或选择平衡策略：%w", e)
+		}
 		if errors.Is(e, errCannotFit) && before < job.Limit {
 			data, er := readLimited(input)
 			if er != nil {
@@ -755,17 +795,27 @@ func processPDFCompressWithRenderer(ctx context.Context, job Job, input, out, as
 	if e != nil {
 		return e
 	}
-	if int64(len(data)) >= before || int64(len(data)) >= job.Limit {
-		return fmt.Errorf("重建后的 PDF 未变小或仍超限，没有导出")
+	if int64(len(data)) >= job.Limit {
+		return fmt.Errorf("重建后的 PDF 超过大小上限，请提高上限后重试")
+	}
+	if job.ScanStyle == "" && int64(len(data)) >= before {
+		return fmt.Errorf("重建后的 PDF 未变小，没有导出")
 	}
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	p, e := saveUnique(out, safeName(input)+"_扫描版压缩.pdf", data)
+	suffix := "扫描版压缩"
+	if job.ScanStyle != "" {
+		suffix = job.ScanStyle.label()
+	}
+	p, e := saveUnique(out, safeName(input)+"_"+suffix+".pdf", data)
 	if e != nil {
 		return e
 	}
 	message := fmt.Sprintf("共 %d 页；扫描版重建；文本层、表单、超链接和数字签名均不保留", len(pages))
+	if job.ScanStyle != "" {
+		message = fmt.Sprintf("共 %d 页；仿扫描效果：%s；按整份上限导出，不保留文本层、表单、链接和数字签名", len(pages), suffix)
+	}
 	if fallbackPages > 0 {
 		message += fmt.Sprintf("；%d 页为满足整份 PDF 上限降低质量或分辨率，请检查文字", fallbackPages)
 	}

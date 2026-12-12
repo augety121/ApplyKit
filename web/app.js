@@ -6,7 +6,7 @@ const MODES={
  'pdf-images':{title:'PDF 转图片',sub:'支持去空白裁剪、高质量导出、自定义大小限制，让材料更规范、更清晰。',desc:'每页独立导出，也可勾选合成一张图片。',drop:'支持 PDF 文件 · 可批量添加',accept:'.pdf',kind:'pdf',scope:'每张图片',tip:'有白边的证书、成绩单，先裁剪再压缩，更容易保留清晰的正文。',kicker:'PDF → IMAGE',features:[['智能裁剪','自动去除空白边'],['多格式导出','JPG / PNG / GIF'],['自定义大小','自由设置 KB/MB'],['批量处理','高效处理多文件']]},
  'image-compress':{title:'图片压缩与编辑',sub:'裁剪、旋转、去白边，多张合成一张，再控制最终大小。',desc:'支持 JPG、JPEG、PNG、静态 GIF；可批量编辑。',drop:'支持 JPG / JPEG / PNG / GIF · 可批量添加',accept:'.jpg,.jpeg,.png,.gif',kind:'image',scope:'每张图片',tip:'图片可以先裁剪、旋转或限制最长边，再执行大小控制。',kicker:'IMAGE STUDIO',features:[['自由裁剪','多种常用比例'],['旋转翻转','快速校正方向'],['自定义大小','精确控制 KB/MB'],['批量处理','多图统一操作']]},
  'images-pdf':{title:'图片合并 PDF',sub:'按需要的顺序把多张图片合成 PDF，并控制整份文件的最终体积。',desc:'拖动排序后合并成一份图像型 PDF。',drop:'支持 JPG / JPEG / PNG / GIF · 拖动调整顺序',accept:'.jpg,.jpeg,.png,.gif',kind:'image',scope:'整份 PDF',tip:'合并 PDF 的上限作用于整份文件；图片越多，单页可用体积越少。',kicker:'IMAGE → PDF',features:[['灵活排序','拖动调整页面顺序'],['页面适配','A4 / 贴合图片'],['整份控大小','自定义最终体积'],['批量合并','一次生成 PDF']]},
- 'pdf-compress':{title:'PDF 压缩',sub:'适合扫描版材料，在保持页数的同时尽量减小文件体积。',desc:'适合扫描版 PDF；不会保留文本层和数字签名。',drop:'支持扫描版 PDF · 可批量添加',accept:'.pdf',kind:'pdf',scope:'每份 PDF',tip:'需要验证数字签名、电子章或文本层的 PDF，不要使用扫描重建模式。',kicker:'PDF COMPRESS',features:[['智能压缩','按目标大小重建'],['保持页数','页面顺序不变'],['自定义上限','自由设置 KB/MB'],['本地处理','材料不上传']]}
+ 'pdf-compress':{title:'PDF 压缩与仿扫描',sub:'压缩 PDF，或把每一页做成自然扫描、旧纸扫描的样子。',desc:'保留全部页面，另存图像型 PDF。',drop:'支持文字或扫描版 PDF · 可批量添加',accept:'.pdf',kind:'pdf',scope:'每份 PDF',tip:'需要验证数字签名、电子章或文本层的 PDF，不要使用扫描重建模式。',kicker:'PDF COMPRESS',features:[['仿扫描','白纸 / 旧纸'],['保持页数','页面顺序不变'],['自定义上限','自由设置 KB/MB'],['本地处理','材料不上传']]}
 };
 const DEFAULT_TOOL={amount:'2',unit:'MB',format:'jpg',profile:'balanced',dpi:200,paper:'a4',cropMode:'auto',marginMM:2,maxEdge:0,strict:true,makeZip:false,trimImages:false,joinImage:false,joinDirection:'vertical'};
 const state={config:null,prefs:null,mode:'pdf-images',files:new Map(),queues:{'pdf-images':[],'image-compress':[],'images-pdf':[],'pdf-compress':[]},selected:{},plans:{},edits:{},results:[],job:null,lastJobId:'',jobOutput:'',lastFailed:[],dragId:null,saving:false,busy:false,uploading:false,workView:'queue',sidePreview:{id:'',page:1,total:1,meta:null,url:'',serial:0,tab:'original',image:null}};
@@ -27,8 +27,27 @@ function captureSettings(){
 }
 let saveTimer=0;function schedulePrefs(){clearTimeout(saveTimer);saveTimer=setTimeout(savePrefs,450)}
 async function savePrefs(){if(!state.prefs||state.saving)return;captureSettings();state.saving=true;try{await api('prefs','PUT',state.prefs)}catch(e){console.warn(e)}finally{state.saving=false}}
+function scanEnabled(){return $('scanStyle').value!==''}
+function updateScanSettings(){
+ const pdfOutput=state.mode==='images-pdf'||state.mode==='pdf-compress';
+ const style=$('scanStyle').value,active=scanEnabled();
+ $('scanField').hidden=!pdfOutput;
+ $('scanHint').hidden=!active;
+ $('scanHint').textContent=(style==='aged'?'暖色纸底、细颗粒和边缘阴影。':'近白纸底、轻微倾斜和柔和墨色。')+'按整份上限导出，可能比原件大。';
+ $('previewCropTab').hidden=pdfOutput&&!active;
+ $('previewCropTab').textContent=active?'扫描效果':'裁剪效果';
+ $('previewSizeLabel').textContent=pdfOutput?'导出效果':'裁剪后';
+ $('enlargeScan').hidden=!active;
+ $('strictLabel').hidden=$('strictNote').hidden=active||joining()||state.mode==='pdf-compress';
+ if(pdfOutput) state.sidePreview.tab=active?'scan':'original';
+ updateStart();
+}
+function refreshSheet(){
+ const sp=state.sidePreview;
+ if(sp.id)selectSidePreview(sp.id,sp.page,true);
+}
 function loadSettings(){
- const p=toolPrefs();$('sizeAmount').value=p.amount||'2';$('sizeUnit').value=p.unit||'MB';$('outputFormat').value=p.format||'jpg';$('profile').value=p.profile||'balanced';$('dpi').value=String(p.dpi||200);$('paper').value=p.paper||'a4';$('cropMode').value=p.cropMode||'auto';$('cropMargin').value=String(p.marginMM??2);$('maxEdge').value=String(p.maxEdge||0);$('strict').checked=!!p.strict;$('makeZip').checked=!!p.makeZip;$('trimImages').checked=!!p.trimImages;$('joinImage').checked=!!p.joinImage;$('joinDirection').value=p.joinDirection||'vertical';updateJoinSettings();$('outputDir').value=state.prefs.output||'';validateSize();updateCropSummary();updateStart();
+ const p=toolPrefs();$('sizeAmount').value=p.amount||'2';$('sizeUnit').value=p.unit||'MB';$('outputFormat').value=p.format||'jpg';$('profile').value=p.profile||'balanced';$('dpi').value=String(p.dpi||200);$('paper').value=p.paper||'a4';$('cropMode').value=p.cropMode||'auto';$('cropMargin').value=String(p.marginMM??2);$('maxEdge').value=String(p.maxEdge||0);$('strict').checked=!!p.strict;$('makeZip').checked=!!p.makeZip;$('trimImages').checked=!!p.trimImages;$('joinImage').checked=!!p.joinImage;$('joinDirection').value=p.joinDirection||'vertical';updateJoinSettings();$('scanStyle').value='';updateScanSettings();$('outputDir').value=state.prefs.output||'';validateSize();updateCropSummary();updateStart();
 }
 function setMode(mode,initial=false){
  if(state.busy||state.uploading){toast('处理进行中，请先等待完成或停止。','error');return}
@@ -41,7 +60,7 @@ function setMode(mode,initial=false){
  $('pdfOptions').hidden=!pdfImages&&!pdfCompress;$('pagesField').hidden=!pdfImages;$('cropSettings').hidden=!pdfImages;$('imageOptions').hidden=!imageMode;$('paperOptions').hidden=!merge;$('consentBox').hidden=!pdfCompress;$('formatField').hidden=merge||pdfCompress;$('passwordField').hidden=!(pdfImages||pdfCompress);$('maxEdgeField').hidden=!(imageMode||pdfImages);
  $('strictLabel').hidden=pdfCompress;$('strictNote').hidden=pdfCompress;$('openCrop').hidden=!pdfImages;$('openImageEdit').hidden=!imageMode;
  const profileHint=$('profile').closest('.field')?.querySelector('.field-label span');if(profileHint)profileHint.textContent=merge?'影响合并页清晰度':'优先保留小字';
- state.prefs.mode=mode;loadSettings();renderQueue();renderResults(true);setWorkView('queue');updateWorkflow();schedulePrefs();
+ state.prefs.mode=mode;loadSettings();$('settingsCard').scrollTop=0;renderQueue();renderResults(true);setWorkView('queue');updateWorkflow();schedulePrefs();
 }
 function joining(){return ['pdf-images','image-compress'].includes(state.mode)&&$('joinImage').checked}
 function updateJoinSettings(){
@@ -85,7 +104,16 @@ function renderSidePreview(){
  $('sidePreviewPages').textContent=$('sidePageText').textContent=`${sp.page} / ${sp.total}`;
  const editable=state.mode==='pdf-images'||state.mode==='image-compress';$('sideEditButton').hidden=!editable;$('sideEditButton').disabled=state.busy;
  $('sidePrevPage').disabled=sp.page<=1;$('sideNextPage').disabled=sp.page>=sp.total;
- $('previewOriginalTab').classList.toggle('active',sp.tab==='original');$('previewCropTab').classList.toggle('active',sp.tab==='crop');
+ $('previewOriginalTab').classList.toggle('active',sp.tab==='original');$('previewCropTab').classList.toggle('active',sp.tab!=='original');
+ if(!$('scanField').hidden){
+  $('previewDimensionLabel').textContent=item.kind==='pdf'?'按 DPI 渲染':'原始尺寸';
+  const [w,h]=sourceDimensions(item,sp.meta);
+  $('sidePreviewDimensions').textContent=w+' × '+h;
+  $('sidePreviewCropSize').textContent=$('scanStyle').selectedOptions[0].textContent;
+  $('sidePreviewNote').textContent=scanEnabled()?'预览仅展示纸张效果。':item.processingNote||'';
+  $('sidePreviewCanvas').hidden=true;$('sidePreviewImage').hidden=false;$('sidePreviewImage').src=sp.url;
+  return;
+ }
  const edit=item.kind==='image'?(state.edits[item.id]||{}):{},[ow,oh]=sourceDimensions(item,sp.meta),[sw,sh]=sourceDimensions(item,item.workingWidth?{...sp.meta,sourceWidth:item.workingWidth,sourceHeight:item.workingHeight}:sp.meta,edit);
  $('previewDimensionLabel').textContent=item.kind==='pdf'?'按 DPI 渲染':'原始尺寸';$('sidePreviewDimensions').textContent=`${ow} × ${oh}`;
  let rect=null,note='';const cropMode=state.mode==='pdf-images'?$('cropMode').value:'none';
@@ -120,9 +148,12 @@ async function selectSidePreview(id,page=1,force=false){
  const sp=state.sidePreview;if(!force&&sp.id===id&&sp.page===page&&sp.meta){renderSidePreview();return}
  sp.abort?.abort();sp.abort=new AbortController();const signal=sp.abort.signal,serial=++sp.serial;revokeSidePreview();Object.assign(sp,{id,page,meta:null,total:1,autoKey:'',autoRect:null,autoError:''});
  $('sidePreviewEmpty').hidden=true;$('sidePreviewMedia').hidden=false;$('sidePreviewLoading').hidden=false;$('sidePreviewImage').hidden=true;$('sidePreviewCanvas').hidden=true;$('sidePreviewName').textContent=item.name;$('sidePrevPage').disabled=$('sideNextPage').disabled=true;
- try{const meta=await api(`preview/${id}`,'POST',{page,password:item.kind==='pdf'?$('pdfPassword').value:''},{signal});const blob=await apiBlob(`blob/${meta.key}`,{signal});if(serial!==sp.serial)return;
+ try{const meta=await api(`preview/${id}`,'POST',{page,password:item.kind==='pdf'?$('pdfPassword').value:''},{signal});if(serial!==sp.serial)return;
+  sp.scanPosition=Math.max(1,selectedIds().indexOf(id)+1);
+  const query=sp.tab==='scan'?'?'+new URLSearchParams({scanStyle:$('scanStyle').value,mode:state.mode,paper:$('paper').value,position:sp.scanPosition}):'';
+  const blob=await apiBlob(`blob/${meta.key}`+query,{signal});if(serial!==sp.serial)return;
   const url=URL.createObjectURL(blob),image=new Image();image.src=url;try{await image.decode()}catch(e){URL.revokeObjectURL(url);throw e}if(serial!==sp.serial){URL.revokeObjectURL(url);return}
-  Object.assign(sp,{meta,url,image,total:Math.max(1,meta.total||1),page:Math.min(page,meta.total||1)});item.pages=sp.total;renderSidePreview();renderQueue(false);refreshAutoPreview();
+  Object.assign(sp,{meta,url,image,total:Math.max(1,meta.total||1),page:Math.min(page,meta.total||1)});item.pages=sp.total;renderSidePreview();renderQueue(false);if($('scanField').hidden)refreshAutoPreview();
  }catch(e){if(serial!==sp.serial||e.name==='AbortError')return;$('sidePreviewLoading').hidden=true;$('sidePreviewMedia').hidden=true;$('sidePreviewEmpty').hidden=false;$('sidePreviewEmpty').querySelector('strong').textContent='暂时无法生成预览';$('sidePreviewEmpty').querySelector('span').textContent=e.message;$('retryPreview').hidden=false}
 }
 function setWorkView(view){state.workView=view;$('queueCard').hidden=view!=='queue';$('resultsCard').hidden=view!=='results';for(const [id,v] of [['queueViewTab','queue'],['resultsViewTab','results']]){$(id).classList.toggle('active',v===view);$(id).setAttribute('aria-selected',String(v===view))}}
@@ -141,7 +172,15 @@ function renderQueue(allowAutoPreview=true){
   row.append(check,thumb,main,pageCount,size,status,actions);row.onclick=e=>{if(!e.target.closest('button,input,label,select'))selectSidePreview(item.id,state.sidePreview.id===item.id?state.sidePreview.page:1)};row.addEventListener('dragstart',e=>{state.dragId=item.id;row.classList.add('dragging');e.dataTransfer.effectAllowed='move'});row.addEventListener('dragend',()=>{state.dragId=null;document.querySelectorAll('.file-row').forEach(r=>r.classList.remove('dragging','drop-before'))});row.addEventListener('dragover',e=>{e.preventDefault();if(state.dragId&&state.dragId!==item.id)row.classList.add('drop-before')});row.addEventListener('dragleave',()=>row.classList.remove('drop-before'));row.addEventListener('drop',e=>{e.preventDefault();row.classList.remove('drop-before');e.stopPropagation();reorder(state.dragId,item.id)});list.append(row);renderIcons(row)
  });
  $('queueTotal').textContent=`合计 ${formatBytes(total)}`;$('editSelected').disabled=state.busy||selectedIds().length===0||!['pdf-images','image-compress'].includes(state.mode);updateStart();updateWorkflow();
- $('clearQueue').disabled=$('removeSelected').disabled=$('selectAll').disabled=state.busy||state.uploading;if(!arr.length)clearSidePreview();else if(allowAutoPreview&&!arr.some(x=>x.id===state.sidePreview.id))queueMicrotask(()=>selectSidePreview(arr[0].id,1));
+ $('clearQueue').disabled=$('removeSelected').disabled=$('selectAll').disabled=state.busy||state.uploading;
+ const sp=state.sidePreview;
+ if(!arr.length)clearSidePreview();
+ else if(allowAutoPreview&&!arr.some(x=>x.id===sp.id)){
+  if(scanEnabled())sp.tab='scan';
+  queueMicrotask(()=>selectSidePreview(arr[0].id,1));
+ }else if(state.mode==='images-pdf'&&sp.tab==='scan'&&sp.meta&&sp.scanPosition!==Math.max(1,selectedIds().indexOf(sp.id)+1)){
+  refreshSheet();
+ }
 }
 function move(id,delta){if(state.busy||state.uploading)return;const a=ids(),i=a.indexOf(id),j=i+delta;if(i<0||j<0||j>=a.length)return;[a[i],a[j]]=[a[j],a[i]];renderQueue()}
 function reorder(from,to){if(state.busy||state.uploading)return;if(!from||from===to)return;const a=ids(),i=a.indexOf(from),j=a.indexOf(to);if(i<0||j<0)return;a.splice(i,1);a.splice(j,0,from);renderQueue()}
@@ -156,7 +195,7 @@ async function addFiles(files){
 }
 function updateWorkflow(){const has=items().length>0,edited=items().some(i=>state.plans[i.id]||state.edits[i.id])||$('cropMode').value!=='none'||$('trimImages').checked;const valid=validateSizeSilently();document.querySelectorAll('.step').forEach((el,i)=>{const n=i+1;el.classList.remove('active','done');if(n===1){el.classList.add(has?'done':'active')}else if(n===2){if(has)el.classList.add(edited?'done':'active')}else if(n===3){if(has&&valid)el.classList.add(state.results.length?'done':'active')}else if(n===4&&state.results.length)el.classList.add('active')})}
 function validateSizeSilently(){const n=sizeBytes();return Number.isFinite(n)&&n>=1000&&n<=100_000_000}
-function updateStart(){const n=selectedIds().length,ok=n>0&&validateSizeSilently()&&!state.busy&&!state.uploading&&($('outputDir').value.trim().length>0)&&!(state.mode==='pdf-compress'&&!$('consent').checked);$('startExport').disabled=!ok;$('startText').textContent=state.busy?'处理中…':`${joining()?'合成一张图片':'开始处理'}${n>0?' ('+n+')':''}`}
+function updateStart(){const n=selectedIds().length,ok=n>0&&validateSizeSilently()&&!state.busy&&!state.uploading&&($('outputDir').value.trim().length>0)&&!(state.mode==='pdf-compress'&&!$('consent').checked);$('startExport').disabled=!ok;$('startText').textContent=state.busy?'处理中…':`${joining()?'合成一张图片':scanEnabled()?'导出仿扫描 PDF':'开始处理'}${n>0?' ('+n+')':''}`}
 
 function renderResults(clear=false){
  if(clear){state.results=[];state.jobOutput='';state.lastFailed=[]}
@@ -172,7 +211,7 @@ let previewURL='',previewRecord=null;async function previewResult(rec){try{const
 async function openRecord(rec){try{await api('open','POST',{job:state.lastJobId,index:String(rec.id),folder:false})}catch(e){toast(e.message,'error')}}
 async function openFolder(){if(!state.jobOutput||!state.lastJobId)return;try{await api('open','POST',{job:state.lastJobId,index:'',folder:true})}catch(e){toast(e.message,'error')}}
 
-function jobPayload(overrideIds=null){const p=toolPrefs(),cropMode=state.mode==='pdf-images'?$('cropMode').value:'none';const manual={};for(const id of (overrideIds||selectedIds()))if(state.plans[id])manual[id]=state.plans[id];const edits={};for(const id of (overrideIds||selectedIds()))if(state.edits[id])edits[id]=state.edits[id];return {mode:state.mode,joinImage:joining(),joinDirection:$('joinDirection').value,inputs:overrideIds||selectedIds(),output:$('outputDir').value.trim(),format:$('outputFormat').value,profile:$('profile').value,dpi:Number($('dpi').value)||200,pages:$('pages').value.trim(),paper:$('paper').value,strict:joining()?false:$('strict').checked,makeZip:$('makeZip').checked,consent:$('consent').checked,maxEdge:Number($('maxEdge').value)||0,trimImages:$('trimImages').checked,edits,crop:{mode:cropMode,threshold:250,marginMM:Number($('cropMargin').value),manual},amount:$('sizeAmount').value.trim(),unit:$('sizeUnit').value,password:$('pdfPassword').value};}
+function jobPayload(overrideIds=null){const p=toolPrefs(),cropMode=state.mode==='pdf-images'?$('cropMode').value:'none';const manual={};for(const id of (overrideIds||selectedIds()))if(state.plans[id])manual[id]=state.plans[id];const edits={};for(const id of (overrideIds||selectedIds()))if(state.edits[id])edits[id]=state.edits[id];return {mode:state.mode,scanStyle:$('scanStyle').value,joinImage:joining(),joinDirection:$('joinDirection').value,inputs:overrideIds||selectedIds(),output:$('outputDir').value.trim(),format:$('outputFormat').value,profile:$('profile').value,dpi:Number($('dpi').value)||200,pages:$('pages').value.trim(),paper:$('paper').value,strict:joining()||scanEnabled()?false:$('strict').checked,makeZip:$('makeZip').checked,consent:$('consent').checked,maxEdge:Number($('maxEdge').value)||0,trimImages:$('trimImages').checked,edits,crop:{mode:cropMode,threshold:250,marginMM:Number($('cropMargin').value),manual},amount:$('sizeAmount').value.trim(),unit:$('sizeUnit').value,password:$('pdfPassword').value};}
 async function startJob(overrideIds=null){
  if(!validateSize()||state.busy||state.uploading)return;const chosen=overrideIds||selectedIds();if(!chosen.length)return;if(state.mode==='pdf-compress'&&!$('consent').checked){toast('请先确认扫描重建说明。','error');return}
  const payload=jobPayload(chosen);setBusy(true);renderResults(true);setWorkView('results');await savePrefs();$('statusTitle').textContent='正在处理材料';$('statusDetail').textContent='原始文件不会被覆盖；可以随时停止。';$('jobMeter').hidden=false;$('meterText').textContent='正在准备';$('meterPercent').textContent='0%';$('progressFill').style.width='2%';
@@ -198,7 +237,7 @@ function applyPreset(name){const p=(state.prefs.presets||[]).find(x=>x.name===na
 async function browseFolder(){try{const r=await api('folder','POST',{});$('outputDir').value=r.path;state.prefs.output=r.path;schedulePrefs();updateStart()}catch(e){if(!/取消/.test(e.message))toast(e.message,'error')}}
 function showHelp(){if(!$('helpDialog').open)$('helpDialog').showModal()}
 function toggleTheme(){const dark=document.documentElement.dataset.theme==='dark';document.documentElement.dataset.theme=dark?'light':'dark';state.prefs.theme=dark?'light':'dark';$('themeToggle').title=dark?'切换深色':'切换浅色';schedulePrefs()}
-function resetCurrentSettings(){state.prefs.tools[state.mode]={...DEFAULT_TOOL,format:state.mode==='image-compress'?'auto':'jpg',strict:state.mode==='pdf-images'?false:true};loadSettings();schedulePrefs();renderSidePreview();toast('已恢复当前工具的推荐设置。','success')}
+function resetCurrentSettings(){state.prefs.tools[state.mode]={...DEFAULT_TOOL,format:state.mode==='image-compress'?'auto':'jpg',strict:state.mode==='pdf-images'?false:true};const hadScan=scanEnabled();loadSettings();schedulePrefs();if(hadScan)refreshSheet();else renderSidePreview();toast('已恢复当前工具的推荐设置。','success')}
 async function diagnostics(){try{const d=await api('diagnostics');const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='ApplyKit-diagnostics.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){toast(e.message,'error')}}
 
 async function loadExample(){if(state.busy||state.uploading)return;const kind=MODES[state.mode].kind,name=kind==='pdf'?'crop-demo.pdf':'text-demo.png';try{$('loadExample').disabled=true;const blob=await apiBlob('example/'+name);await addFiles([new File([blob],kind==='pdf'?'示例-页面裁剪.pdf':'示例-图片编辑.png',{type:blob.type})])}catch(e){toast(e.message,'error')}finally{$('loadExample').disabled=false}}
@@ -209,10 +248,32 @@ function bind(){
  for(const el of [$('sizeAmount'),$('sizeUnit')])el.addEventListener('input',()=>{validateSize();schedulePrefs()});document.querySelectorAll('#quickSizes button').forEach(b=>b.onclick=()=>{$('sizeAmount').value=b.dataset.amount;$('sizeUnit').value=b.dataset.unit;validateSize();schedulePrefs()});$('savePreset').onclick=saveSizePreset;$('savedPresets').onchange=e=>applyPreset(e.target.value);
  for(const id of ['outputFormat','profile','dpi','paper','cropMode','cropMargin','maxEdge','strict','makeZip','trimImages','pages'])$(id).addEventListener('change',()=>{if(['cropMode','cropMargin','trimImages','dpi'].includes(id)){updateCropSummary();refreshAutoPreview()}schedulePrefs();updateWorkflow();updateStart()});for(const id of ['joinImage','joinDirection'])$(id).onchange=()=>{updateJoinSettings();renderQueue(false);schedulePrefs()};$('consent').onchange=updateStart;$('outputDir').addEventListener('input',()=>{schedulePrefs();updateStart()});$('browseFolder').onclick=browseFolder;$('openCrop').onclick=editFirstSelected;$('openImageEdit').onclick=editFirstSelected;$('settingsReset').onclick=resetCurrentSettings;
  $('startExport').onclick=()=>startJob();$('cancelJob').onclick=cancelJob;$('openFolder').onclick=openFolder;$('openOutputDir').onclick=openFolder;$('retryFailed').onclick=()=>{const unique=[...new Set(state.lastFailed)].filter(id=>ids().includes(id));if(unique.length)startJob(unique)};
- $('previewOriginalTab').onclick=()=>{state.sidePreview.tab='original';renderSidePreview()};$('previewCropTab').onclick=()=>{state.sidePreview.tab='crop';refreshAutoPreview()};$('sidePrevPage').onclick=()=>selectSidePreview(state.sidePreview.id,state.sidePreview.page-1,true);$('sideNextPage').onclick=()=>selectSidePreview(state.sidePreview.id,state.sidePreview.page+1,true);$('sideEditButton').onclick=()=>{const item=state.files.get(state.sidePreview.id);if(item&&!state.busy)editor.open(item)};
+ $('scanStyle').onchange=()=>{updateScanSettings();refreshSheet()};
+ $('paper').addEventListener('change',()=>{if(state.sidePreview.tab==='scan')refreshSheet()});
+ $('previewOriginalTab').onclick=()=>{
+  const sp=state.sidePreview;
+  if(sp.tab==='original')return;
+  sp.tab='original';
+  if(scanEnabled())refreshSheet();else renderSidePreview();
+ };
+ $('previewCropTab').onclick=()=>{
+  if(scanEnabled()){state.sidePreview.tab='scan';refreshSheet()}
+  else {state.sidePreview.tab='crop';refreshAutoPreview()}
+ };
+ $('enlargeScan').onclick=()=>{
+  const sp=state.sidePreview;
+  if(!sp.image)return;
+  $('previewTitle').textContent=sp.tab==='scan'?$('scanStyle').selectedOptions[0].textContent:'原图';
+  $('previewInfo').textContent='第 '+sp.page+' 页 · 缩略预览，导出清晰度受大小上限影响';
+  $('previewOpenExternal').hidden=true;
+  $('outputPreviewImage').src=sp.url;
+  $('outputPreviewImage').classList.remove('native');
+  $('previewDialog').showModal();
+ };
+ $('sidePrevPage').onclick=()=>selectSidePreview(state.sidePreview.id,state.sidePreview.page-1,true);$('sideNextPage').onclick=()=>selectSidePreview(state.sidePreview.id,state.sidePreview.page+1,true);$('sideEditButton').onclick=()=>{const item=state.files.get(state.sidePreview.id);if(item&&!state.busy)editor.open(item)};
  $('helpTop').onclick=$('helpSide').onclick=showHelp;$('aboutSide').onclick=()=>$('aboutDialog').showModal();$('aboutClose').onclick=()=>$('aboutDialog').close();$('settingsSide').onclick=()=>{$('settingsCard').scrollIntoView({behavior:'smooth',block:'start'});$('sizeAmount').focus()};$('helpClose').onclick=()=>$('helpDialog').close();$('themeToggle').onclick=toggleTheme;$('jumpSettings').onclick=$('settingsSide').onclick;$('downloadDiagnostics').onclick=diagnostics;
  const openKey='applykit-open-after-export';try{$('openAfterExport').checked=localStorage.getItem(openKey)!=='0'}catch{};$('openAfterExport').onchange=()=>{try{localStorage.setItem(openKey,$('openAfterExport').checked?'1':'0')}catch{}};
- $('previewClose').onclick=()=>{$('previewDialog').close();if(previewURL){URL.revokeObjectURL(previewURL);previewURL=''}};$('previewDialog').addEventListener('cancel',e=>{e.preventDefault();$('previewClose').click()});$('outputPreviewImage').onclick=e=>e.currentTarget.classList.toggle('native');$('previewOpenExternal').onclick=()=>previewRecord&&openRecord(previewRecord);
+ $('previewClose').onclick=()=>{$('previewDialog').close();$('previewTitle').textContent='检查导出结果';$('previewOpenExternal').hidden=false;$('outputPreviewImage').removeAttribute('src');if(previewURL){URL.revokeObjectURL(previewURL);previewURL=''}};$('previewDialog').addEventListener('cancel',e=>{e.preventDefault();$('previewClose').click()});$('outputPreviewImage').onclick=e=>e.currentTarget.classList.toggle('native');$('previewOpenExternal').onclick=()=>previewRecord&&openRecord(previewRecord);
  let dragDepth=0;window.addEventListener('dragenter',e=>{if([...e.dataTransfer.types].includes('Files')){dragDepth++;$('dropOverlay').hidden=false}});window.addEventListener('dragleave',()=>{dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)$('dropOverlay').hidden=true});window.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files'))e.preventDefault()});window.addEventListener('drop',e=>{e.preventDefault();dragDepth=0;$('dropOverlay').hidden=true;addFiles(e.dataTransfer.files)});
  document.addEventListener('keydown',e=>{if(document.querySelector('dialog[open]')||state.busy||state.uploading)return;if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();$('fileInput').click()}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();if(!$('startExport').disabled)startJob()}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'&&document.activeElement?.tagName!=='INPUT'){e.preventDefault();for(const id of ids())state.selected[state.mode].add(id);renderQueue(false)}});
  window.addEventListener('beforeunload',()=>{captureSettings();revokeSidePreview()});

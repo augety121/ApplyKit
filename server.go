@@ -340,6 +340,10 @@ func (s *AppServer) routeAPI(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if style := ScanStyle(r.URL.Query().Get("scanStyle")); style != "" {
+			s.scanPreview(w, r, p, style)
+			return
+		}
 		serveLocalFile(w, r, p.Path, false)
 	case path == "autocrop" && r.Method == "POST":
 		s.autoCrop(w, r)
@@ -660,6 +664,47 @@ func (s *AppServer) preparePreview(ctx context.Context, id string, page int, pas
 	s.mu.Unlock()
 	return p, nil
 }
+
+// Work on the cached thumbnail, never the original. Do not store extra
+// rendered variants in the preview cache.
+func (s *AppServer) scanPreview(w http.ResponseWriter, r *http.Request, p Preview, style ScanStyle) {
+	q := r.URL.Query()
+	if err := style.validate(q.Get("mode")); err != nil {
+		apiError(w, 400, err)
+		return
+	}
+	ctx := r.Context()
+	if err := s.acquire(ctx); err != nil {
+		return
+	}
+	defer func() { <-s.compute }()
+	src, err := loadImageSized(ctx, p.Path, 1600)
+	if err != nil {
+		apiError(w, 400, err)
+		return
+	}
+	page := p.Page
+	if q.Get("mode") == "images-pdf" {
+		page, err = strconv.Atoi(q.Get("position"))
+		if err != nil || page < 1 || page > 200 {
+			apiError(w, 400, fmt.Errorf("图片顺序无效"))
+			return
+		}
+	}
+	sheet, err := scanSheet(ctx, src.Image, style, page, q.Get("mode") == "images-pdf" && q.Get("paper") != "fit")
+	if err != nil {
+		apiError(w, 400, err)
+		return
+	}
+	data, err := encodeImage(sheet, "jpg", 92)
+	if err != nil {
+		apiError(w, 500, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	_, _ = w.Write(data)
+}
+
 func (s *AppServer) preview(w http.ResponseWriter, r *http.Request, id string) {
 	var q struct {
 		Page     int    `json:"page"`
@@ -762,6 +807,10 @@ func (s *AppServer) startJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e = validateJoin(q.Job); e != nil {
+		apiError(w, 400, e)
+		return
+	}
+	if e = q.ScanStyle.validate(q.Mode); e != nil {
 		apiError(w, 400, e)
 		return
 	}

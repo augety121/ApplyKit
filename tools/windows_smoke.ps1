@@ -52,7 +52,7 @@ try{
   Add-Type -AssemblyName System.Drawing
   $ico=[Drawing.Icon]::ExtractAssociatedIcon($Engine);Assert-True ($null -ne $ico) 'Embedded icon missing.';$ico.Dispose()
   $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($Engine)
-  Assert-True ($v.ProductVersion -eq '2.3.0') ('Wrong product version: '+$v.ProductVersion)
+  Assert-True ($v.ProductVersion -eq '2.4.0') ('Wrong product version: '+$v.ProductVersion)
  }
  $ready=Join-Path $out 'ready.json';$dataPath=Join-Path $out 'data'
  Check-Step 'Start local server and load all embedded web assets' {
@@ -65,7 +65,7 @@ try{
    $resp=Invoke-WebRequest -UseBasicParsing -Uri ($readyInfo.address+'/'+$asset)
    Assert-True ($resp.StatusCode -eq 200 -and $resp.RawContentLength -gt 100) ('Asset missing: '+$asset)
   }
-  $config=Call-API 'config';Assert-True ($config.version -eq '2.3.0') 'Wrong API version.'
+  $config=Call-API 'config';Assert-True ($config.version -eq '2.4.0') 'Wrong API version.'
  }
  $imageSample=Join-Path $sampleRoot 'text-demo.png';$pdfSample=Join-Path $sampleRoot 'crop-demo.pdf'
  $imageOriginal=[IO.File]::ReadAllBytes($imageSample);$pdfOriginal=[IO.File]::ReadAllBytes($pdfSample)
@@ -135,6 +135,37 @@ try{
   $job=Base-Job 'pdf-images' @($pdfItem.id);$job.joinImage=$true;$job.pages='1-2';$job.amount='300';$job.unit='KB'
   $records=@(Run-Job $job);Assert-True ($records.Count -eq 1 -and $records[0].after -lt 300000 -and $records[0].height -gt $records[0].width) '300 KB joined PDF image failed.'
  }
+ Check-Step 'Aged paper on a small digital PDF, all pages and original page geometry' {
+  $job=Base-Job 'pdf-compress' @($pdfItem.id)
+  $job.consent=$true
+  $job.scanStyle='aged'
+  $job.amount='300'
+  $job.unit='KB'
+  $records=@(Run-Job $job)
+  Assert-True ($records.Count -eq 1 -and $records[0].status -eq 'saved' -and $records[0].after -lt 300000) 'No styled output under 300 KB.'
+  $styled=Upload-Sample $records[0].output
+  $preview=Call-API ('preview/'+$styled.id) 'POST' @{page=3;password=''}
+  Assert-True ($preview.total -eq 3 -and [math]::Abs($preview.pageWidth-600) -lt 0.1 -and [math]::Abs($preview.pageHeight-840) -lt 0.1) 'Styled PDF page size changed.'
+  $sheet=Join-Path $out 'aged-blank.png'
+  Invoke-WebRequest -UseBasicParsing -Uri ($readyInfo.address+'/api/blob/'+$preview.key) -Headers @{Authorization=('Bearer '+$readyInfo.token)} -OutFile $sheet
+  $bitmap=[Drawing.Bitmap]::FromFile($sheet)
+  try {
+   $paper=$bitmap.GetPixel([int]($bitmap.Width/2),[int]($bitmap.Height/2))
+   Assert-True (($paper.R-$paper.B) -gt 15) 'Blank page does not show the aged-paper tone.'
+  } finally { $bitmap.Dispose() }
+ }
+ Check-Step 'Natural scan on two images, whole-PDF limit and A4 paper' {
+  $one=Upload-Sample $pdfRecords[0].output
+  $job=Base-Job 'images-pdf' @($one.id,$imageItem.id)
+  $job.scanStyle='natural'
+  $job.amount='200'
+  $job.unit='KB'
+  $records=@(Run-Job $job)
+  Assert-True ($records.Count -eq 1 -and $records[0].after -lt 200000) 'Merged scan exceeded its size limit.'
+  $styled=Upload-Sample $records[0].output
+  $preview=Call-API ('preview/'+$styled.id) 'POST' @{page=2;password=''}
+  Assert-True ($preview.total -eq 2 -and [math]::Abs([math]::Max([double]$preview.pageWidth,[double]$preview.pageHeight)-841.89) -lt 0.1) 'Merged scan page size changed.'
+ }
  Check-Step 'Invalid size is rejected before starting a job' {
   $job=Base-Job 'pdf-images' @($pdfItem.id);$job.amount='0'
   $rejected=$false
@@ -150,7 +181,7 @@ try{
  if($serverProc){Stop-Process -Id $serverProc.Id -Force -ErrorAction SilentlyContinue}
  # This check owns only its unique session directory; exported diagnostics stay available.
  if(Test-Path -LiteralPath (Join-Path $out 'ready.json')){Remove-Item -LiteralPath (Join-Path $out 'ready.json') -Force}
- $report=[pscustomobject]@{app='ApplyKit';version='2.3.0';time=(Get-Date).ToString('o');success=$success;windows=[Environment]::OSVersion.VersionString;checks=$checks}
+ $report=[pscustomobject]@{app='ApplyKit';version='2.4.0';time=(Get-Date).ToString('o');success=$success;windows=[Environment]::OSVersion.VersionString;checks=$checks}
  [IO.File]::WriteAllText((Join-Path $out 'acceptance.json'),($report|ConvertTo-Json -Depth 10),$utf8)
  Write-Host ('Acceptance report: '+(Join-Path $out 'acceptance.json'))
 }

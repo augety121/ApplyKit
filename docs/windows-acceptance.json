@@ -1,7 +1,7 @@
 {
     "app":  "ApplyKit",
-    "version":  "2.3.0",
-    "time":  "2026-10-23T12:22:13.2230850+08:00",
+    "version":  "2.4.0",
+    "time":  "2026-12-12T11:50:15.7185763+08:00",
     "success":  true,
     "windows":  "Microsoft Windows NT 10.0.19045.0",
     "checks":  [
@@ -43,6 +43,14 @@
                    },
                    {
                        "name":  "300 KB individual image and whole joined PDF image",
+                       "status":  "passed"
+                   },
+                   {
+                       "name":  "Aged paper on a small digital PDF, all pages and original page geometry",
+                       "status":  "passed"
+                   },
+                   {
+                       "name":  "Natural scan on two images, whole-PDF limit and A4 paper",
                        "status":  "passed"
                    },
                    {

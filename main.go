@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 )
 
-const version = "2.3.0"
+const version = "2.4.0"
 
 //go:embed assets/*
 var assets embed.FS
@@ -88,6 +88,9 @@ func workerMain(path string) int {
 	_ = os.Remove(path)
 	var job Job
 	if err = json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), &job); err != nil {
+		return 2
+	}
+	if err = job.ScanStyle.validate(job.Mode); err != nil {
 		return 2
 	}
 	dir, err := assetDir()
